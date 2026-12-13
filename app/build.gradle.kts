@@ -53,9 +53,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-
+    implementation("androidx.compose.material:material-icons-extended")
     debugImplementation(libs.androidx.compose.ui.tooling)
-
-    implementation("org.tensorflow:tensorflow-lite-task-text:0.4.4") // সর্বশেষ ভার্সন চেক করে নিন
-    implementation("org.tensorflow:tensorflow-lite:2.14.0") // কোর রানটাইম
 }

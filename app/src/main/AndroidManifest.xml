@@ -10,6 +10,22 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- কল / SMS / ক্যামেরা / WhatsApp-Messenger লিংক খোলার জন্য -->
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+            <data android:scheme="tel" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="smsto" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
     </queries>
 
     <application
