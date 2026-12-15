@@ -22,10 +22,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shohayok.pos.data.DemoData
 import com.shohayok.pos.data.MISC_ID
+import com.shohayok.pos.data.Product
 import com.shohayok.pos.ui.components.*
+import com.shohayok.pos.ui.form.ProductFormDialog
 import com.shohayok.pos.ui.theme.Sk
 import com.shohayok.pos.util.bn
-import com.shohayok.pos.util.taka
 import com.shohayok.pos.viewmodel.AppViewModel
 
 @Composable
@@ -33,9 +34,11 @@ fun CatalogScreen(vm: AppViewModel, onOpenVoice: () -> Unit, onOpenScan: () -> U
     var query by remember { mutableStateOf("") }
     var cat by remember { mutableStateOf("all") }
     val prices = remember { mutableStateMapOf<Int, String>() }
+    var showProductForm by remember { mutableStateOf(false) }
+    var editingProduct by remember { mutableStateOf<Product?>(null) }
 
     val q = query.trim().lowercase()
-    val filtered = DemoData.products.filter { p ->
+    val filtered = vm.products.filter { p ->
         p.id != MISC_ID && (cat == "all" || p.cat == cat) &&
             (q.isEmpty() || p.name.lowercase().contains(q) || p.brand.lowercase().contains(q) ||
                 p.size.lowercase().contains(q) || p.aliases.any { it.lowercase().contains(q) })
@@ -43,7 +46,19 @@ fun CatalogScreen(vm: AppViewModel, onOpenVoice: () -> Unit, onOpenScan: () -> U
     val qtyMap = vm.cart.groupBy { it.productId }.mapValues { e -> e.value.sumOf { it.qty } }
 
     Column(Modifier.fillMaxSize()) {
-        SkHeader("পণ্য তালিকা", "Catalog · দাম বদলে কার্টে যোগ করুন")
+        SkHeader("পণ্য তালিকা", "Catalog · নতুন পণ্য যোগ বা দাম বদলান") {
+            Button(
+                onClick = {
+                    editingProduct = null
+                    showProductForm = true
+                },
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Sk.brand600)
+            ) {
+                Text("+ নতুন পণ্য", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            }
+        }
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
             OutlinedTextField(
                 value = query, onValueChange = { query = it },
@@ -84,11 +99,18 @@ fun CatalogScreen(vm: AppViewModel, onOpenVoice: () -> Unit, onOpenScan: () -> U
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             EmojiThumb(p.emoji, p.tint, 48.dp, 26)
                             Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
+                            Column(
+                                Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        editingProduct = p
+                                        showProductForm = true
+                                    }
+                            ) {
                                 Text(p.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("${p.size} · ${p.brand}", fontSize = 12.sp, color = Sk.ink500, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    if (inCart > 0) "কার্টে ${bn(inCart)}টি" else "স্টক ${bn(p.stock)}টি",
+                                    if (inCart > 0) "কার্টে ${bn(inCart)}টি · এডিট করতে চাপুন" else "স্টক ${bn(p.stock)}টি · এডিট করতে চাপুন",
                                     fontSize = 11.sp, color = if (inCart > 0) Sk.brand700 else Sk.ink400, fontWeight = FontWeight.SemiBold
                                 )
                             }
@@ -104,6 +126,7 @@ fun CatalogScreen(vm: AppViewModel, onOpenVoice: () -> Unit, onOpenScan: () -> U
                             Button(
                                 onClick = {
                                     val price = priceText.toDoubleOrNull() ?: p.price
+                                    if (price != p.price) vm.updateProductRate(p.id, price)
                                     vm.addToCart(p.id, 1, price)
                                     vm.toast("${p.name} কার্টে যোগ হয়েছে")
                                 },
@@ -116,5 +139,13 @@ fun CatalogScreen(vm: AppViewModel, onOpenVoice: () -> Unit, onOpenScan: () -> U
                 }
             }
         }
+    }
+
+    if (showProductForm) {
+        ProductFormDialog(
+            vm = vm,
+            existing = editingProduct,
+            onDismiss = { showProductForm = false }
+        )
     }
 }

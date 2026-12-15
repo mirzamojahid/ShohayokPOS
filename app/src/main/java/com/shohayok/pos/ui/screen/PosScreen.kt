@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.sp
 import com.shohayok.pos.data.DemoData
 import com.shohayok.pos.data.MISC_ID
 import com.shohayok.pos.ui.components.*
+import com.shohayok.pos.ui.form.ProductFormDialog
 import com.shohayok.pos.ui.theme.Sk
 import com.shohayok.pos.util.bn
 import com.shohayok.pos.util.taka
@@ -40,9 +41,10 @@ fun PosScreen(
 ) {
     var query by remember { mutableStateOf("") }
     var cat by remember { mutableStateOf("all") }
+    var showNewProduct by remember { mutableStateOf(false) }
 
     val q = query.trim().lowercase()
-    val filtered = DemoData.products.filter { p ->
+    val filtered = vm.products.filter { p ->
         p.id != MISC_ID &&
             (cat == "all" || p.cat == cat) &&
             (q.isEmpty() || p.name.lowercase().contains(q) || p.brand.lowercase().contains(q) ||
@@ -65,7 +67,7 @@ fun PosScreen(
                     ) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             Column {
-                                QuickActions(onOpenVoice, onOpenScan, onNewCustomer)
+                                QuickActions(onOpenVoice, onOpenScan, { showNewProduct = true }, onNewCustomer)
                                 Spacer(Modifier.height(12.dp))
                                 OutlinedTextField(
                                     value = query, onValueChange = { query = it },
@@ -108,27 +110,32 @@ fun PosScreen(
             }
         }
     }
+
+    if (showNewProduct) {
+        ProductFormDialog(vm = vm, onDismiss = { showNewProduct = false })
+    }
 }
 
 @Composable
-private fun QuickActions(onVoice: () -> Unit, onScan: () -> Unit, onNewCustomer: () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+private fun QuickActions(onVoice: () -> Unit, onScan: () -> Unit, onNewProduct: () -> Unit, onNewCustomer: () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         QuickAction("🎤", "ভয়েস বলুন", "কথা বলে অর্ডার", Sk.brand50, Sk.brand600, Modifier.weight(1f), onVoice)
-        QuickAction("📷", "ছবি তুলুন", "প্যাকেট দেখে খুঁজুন", Color(0xFFEFF6FF), Color(0xFF3B82F6), Modifier.weight(1f), onScan)
-        QuickAction("👤", "নতুন কাস্টমার", "বাকি খাতায় যোগ", Color(0xFFFFF7ED), Sk.due600, Modifier.weight(1f), onNewCustomer)
+        QuickAction("📷", "ছবি তুলুন", "প্যাকেট খুঁজুন", Color(0xFFEFF6FF), Color(0xFF3B82F6), Modifier.weight(1f), onScan)
+        QuickAction("➕", "নতুন পণ্য", "DB-তে যোগ", Color(0xFFF0FDF4), Sk.brand700, Modifier.weight(1f), onNewProduct)
+        QuickAction("👤", "কাস্টমার", "বাকি খাতা", Color(0xFFFFF7ED), Sk.due600, Modifier.weight(1f), onNewCustomer)
     }
 }
 
 @Composable
 private fun QuickAction(emoji: String, label: String, sub: String, bg: Color, fg: Color, modifier: Modifier, onClick: () -> Unit) {
     Column(
-        modifier.clip(RoundedCornerShape(14.dp)).background(bg).clickable(onClick = onClick).padding(vertical = 14.dp, horizontal = 8.dp),
+        modifier.clip(RoundedCornerShape(14.dp)).background(bg).clickable(onClick = onClick).padding(vertical = 12.dp, horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(emoji, fontSize = 24.sp)
-        Spacer(Modifier.height(6.dp))
-        Text(label, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = fg, textAlign = TextAlign.Center)
-        Text(sub, fontSize = 10.sp, color = Sk.ink500, maxLines = 1, textAlign = TextAlign.Center)
+        Text(emoji, fontSize = 22.sp)
+        Spacer(Modifier.height(4.dp))
+        Text(label, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = fg, textAlign = TextAlign.Center, maxLines = 1)
+        Text(sub, fontSize = 9.sp, color = Sk.ink500, maxLines = 1, textAlign = TextAlign.Center)
     }
 }
 

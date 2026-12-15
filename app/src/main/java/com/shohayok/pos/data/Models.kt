@@ -59,11 +59,26 @@ fun supplierFromJson(o: JSONObject) = Supplier(
     owed = o.optDouble("owed", 0.0), photo = o.optString("photo")
 )
 
-data class CartItem(val productId: Int, val qty: Int, val price: Double) {
-    fun toJson() = JSONObject().apply { put("id", productId); put("qty", qty); put("price", price) }
+data class CartItem(
+    val productId: Int,
+    val qty: Int,
+    val price: Double,
+    val unitLabel: String = ""
+) {
+    fun toJson() = JSONObject().apply {
+        put("id", productId)
+        put("qty", qty)
+        put("price", price)
+        put("unitLabel", unitLabel)
+    }
 }
 
-fun cartItemFromJson(o: JSONObject) = CartItem(o.getInt("id"), o.getInt("qty"), o.getDouble("price"))
+fun cartItemFromJson(o: JSONObject) = CartItem(
+    o.getInt("id"),
+    o.getInt("qty"),
+    o.getDouble("price"),
+    o.optString("unitLabel", "")
+)
 
 fun cartToJson(items: List<CartItem>): JSONArray = JSONArray().also { a -> items.forEach { a.put(it.toJson()) } }
 fun cartFromJson(a: JSONArray?): List<CartItem> =

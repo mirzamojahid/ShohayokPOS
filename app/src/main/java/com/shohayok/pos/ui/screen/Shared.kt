@@ -1,4 +1,3 @@
-
 package com.shohayok.pos.ui.screen
 
 import androidx.compose.foundation.background
@@ -195,7 +194,7 @@ fun CartLineRow(
             )
 
             Text(
-                "${p?.size ?: ""} · ${taka(item.price)}",
+                "${item.unitLabel.ifBlank { p?.size ?: "" }} · ${taka(item.price)}",
                 fontSize = 11.sp,
                 color = Sk.ink500,
                 maxLines = 1,

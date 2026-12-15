@@ -46,7 +46,7 @@ fun SupplyScreen(vm: AppViewModel) {
     var showForm by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
 
-    val stock = DemoData.products.filter { it.id != MISC_ID }
+    val stock = vm.products.filter { it.id != MISC_ID }
     val items = stock.filter { filter == "all" || it.stock <= LOW_LIMIT }.sortedBy { it.stock }
     val lowItems = stock.filter { it.stock <= 6 }
     val selected = vm.suppliers.firstOrNull { it.id == supplierId } ?: vm.suppliers.firstOrNull()
