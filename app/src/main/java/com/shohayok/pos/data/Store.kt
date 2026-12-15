@@ -28,4 +28,8 @@ class Store(context: Context) {
     fun putString(key: String, v: String) { sp.edit().putString(key, v).apply() }
     fun getInt(key: String, default: Int): Int = sp.getInt(key, default)
     fun putInt(key: String, v: Int) { sp.edit().putInt(key, v).apply() }
+
+    // ---- নতুন: floating bar position persist ----
+    fun getFloat(key: String, default: Float): Float = sp.getFloat(key, default)
+    fun putFloat(key: String, v: Float) { sp.edit().putFloat(key, v).apply() }
 }

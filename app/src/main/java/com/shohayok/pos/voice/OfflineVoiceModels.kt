@@ -66,4 +66,19 @@ sealed class ParsedPosAction {
         val dueTomorrow: Boolean
     ) : ParsedPosAction()
     data class Unmatched(val rawClause: String) : ParsedPosAction()
+
+    /** ভয়েসে "আনডু / আগের অবস্থা ফিরিয়ে দাও" — শেষ অ্যাকশন ফেরত */
+    data object UndoLastAction : ParsedPosAction()
+
+    /** ভয়েসে "কার্ট হোল্ড করো" — বর্তমান কার্ট হোল্ড */
+    data object HoldCurrentCart : ParsedPosAction()
+
+    /** ভয়েসে "কার্ট খালি করো" */
+    data object ClearCart : ParsedPosAction()
+
+    /** ভয়েসে "রহিমের কার্ট আনো / 01712... কার্ট আনো" — হোল্ড কার্ট সক্রিয় */
+    data class RestoreHeldByCustomer(val query: String) : ParsedPosAction()
+
+    /** ভয়েসে "কার্টের তথ্য বলো / কার্টে কী আছে" — বর্তমান কার্ট TTS-এ পড়ে শোনাবে */
+    data object SpeakCartSummary : ParsedPosAction()
 }

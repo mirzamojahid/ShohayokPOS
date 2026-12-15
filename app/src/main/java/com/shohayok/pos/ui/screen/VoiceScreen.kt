@@ -37,11 +37,6 @@ import com.shohayok.pos.voice.PosMeaningEngine
 import com.shohayok.pos.voice.RegionalAliasStore
 import com.shohayok.pos.voice.VoiceController
 
-/**
- * ভয়েস দিয়ে অর্ডার ও খাতা:
- * - অফলাইন shruti-bengali.cact + Daily Regional Alias DB
- * - DB-তে সেভ থাকা পণ্য ও কাস্টমার অনুযায়ী unit/qty cart add/update/delete, customer select, rate update, credit, এবং নতুন পণ্য যোগের সাজেশন
- */
 @Composable
 fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -59,13 +54,17 @@ fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
     var manualInput by remember { mutableStateOf("") }
     var direct by remember { mutableStateOf(false) }
 
-    // Daily regional alias dialog state
     var showAliasDialog by remember { mutableStateOf(false) }
     var aliasSource by remember { mutableStateOf("") }
     var aliasTarget by remember { mutableStateOf("") }
 
-    // Quick add product dialog from voice suggestion
     var newProductDraft by remember { mutableStateOf<Triple<String, Double?, String?>?>(null) }
+
+    // Dedupe — একই ভয়েস টেক্সট ৩.৫ সেকেন্ডে আবার এলে ব্লক
+    var lastVoiceText by remember { mutableStateOf("") }
+    var lastVoiceTime by remember { mutableStateOf(0L) }
+
+    // ---------- when helpers ----------
 
     fun actionTitle(a: ParsedPosAction): String = when (a) {
         is ParsedPosAction.SelectCustomer -> "কাস্টমার: ${a.customer.name}"
@@ -78,6 +77,11 @@ fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
         is ParsedPosAction.SuggestNewProduct -> "নতুন পণ্য DB-তে যোগ: “${a.rawProductName}”"
         is ParsedPosAction.RecordCredit -> "${a.customer?.name ?: a.rawPerson ?: "কাস্টমার"} বাকি ${taka(a.amount)}"
         is ParsedPosAction.Unmatched -> "সাধারণ কথা: “${a.rawClause}”"
+        ParsedPosAction.UndoLastAction -> "শেষ কাজ ফিরিয়ে আনা (Undo)"
+        ParsedPosAction.HoldCurrentCart -> "বর্তমান কার্ট হোল্ড"
+        ParsedPosAction.ClearCart -> "কার্ট খালি করা"
+        is ParsedPosAction.RestoreHeldByCustomer -> "হোল্ড কার্ট সক্রিয়: “${a.query}”"
+        ParsedPosAction.SpeakCartSummary -> "কার্টের তথ্য শোনানো"
     }
 
     fun actionSubtitle(a: ParsedPosAction): String = when (a) {
@@ -86,11 +90,20 @@ fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
         is ParsedPosAction.AddCartItem -> "${bn(a.qty)} × ${taka(a.unitPrice)} = ${taka(a.qty * a.unitPrice)}"
         is ParsedPosAction.SetCartQty -> "সেট: ${bn(a.qty)} × ${taka(a.unitPrice)}"
         is ParsedPosAction.DeltaCartQty -> "পরিবর্তন: ${bn(a.deltaQty)} × ${taka(a.unitPrice)}"
-        is ParsedPosAction.RemoveCartItem -> "কার্ট থেকে সরানো হবে"
+        is ParsedPosAction.RemoveCartItem -> "কার্ট থেকে সরানো হবে · ১০ সেকেন্ড আনডু"
         is ParsedPosAction.SetProductRate -> if (a.product != null) "আগের দাম ${taka(a.product.price)}" else "নতুন পণ্য হিসেবে যোগ করা যাবে"
         is ParsedPosAction.SuggestNewProduct -> "DB-তে নেই — চাপলে নতুন পণ্য ফর্ম খুলবে"
         is ParsedPosAction.RecordCredit -> if (a.dueTomorrow) "কালকে দেবে বলেছে" else "বাকি খাতায় যোগ হবে"
         is ParsedPosAction.Unmatched -> "আঞ্চলিক শব্দ ম্যাপ করতে চাইলে + শব্দ চাপুন"
+        ParsedPosAction.UndoLastAction -> "সর্বশেষ অ্যাকশন বাতিল হবে"
+        ParsedPosAction.HoldCurrentCart -> "${vm.customerName}-এর কার্ট হোল্ড হবে"
+        ParsedPosAction.ClearCart -> "সব আইটেম মুছে যাবে"
+        is ParsedPosAction.RestoreHeldByCustomer ->
+            if (a.query.isBlank()) "নাম বা ফোন নম্বর পাওয়া যায়নি"
+            else "নাম/ফোন মিলিয়ে হোল্ড কার্ট খোলা হবে"
+        ParsedPosAction.SpeakCartSummary ->
+            if (vm.cart.isEmpty()) "কার্ট খালি"
+            else "${bn(vm.cart.size)} ধরনের পণ্য · মোট ${taka(vm.total)}"
     }
 
     fun actionEmoji(a: ParsedPosAction): String = when (a) {
@@ -104,40 +117,51 @@ fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
         is ParsedPosAction.SuggestNewProduct -> "➕"
         is ParsedPosAction.RecordCredit -> "📒"
         is ParsedPosAction.Unmatched -> "💬"
+        ParsedPosAction.UndoLastAction -> "↩️"
+        ParsedPosAction.HoldCurrentCart -> "📥"
+        ParsedPosAction.ClearCart -> "🧹"
+        is ParsedPosAction.RestoreHeldByCustomer -> "🔄"
+        ParsedPosAction.SpeakCartSummary -> "🛒"
+    }
+
+    fun speakCurrentCustomer() {
+        val c = vm.customerId?.let { vm.customer(it) }
+        val dueText = c?.let { "বাকি ${taka(it.due)}" } ?: "বাকি নেই"
+        vm.announce("চলতি কাস্টমার ${vm.customerName}, $dueText")
     }
 
     fun executeAction(a: ParsedPosAction) {
         when (a) {
             is ParsedPosAction.SelectCustomer -> {
                 vm.setCustomer(a.customer.name, a.customer.id)
-                vm.toast("কাস্টমার: ${a.customer.name}")
+                vm.announce("কাস্টমার ${a.customer.name} নির্বাচিত, বাকি ${taka(a.customer.due)}")
             }
             is ParsedPosAction.SearchProducts -> {
                 searchQueryLabel = a.query
                 searchResultItems = a.matches
                 if (a.matches.isNotEmpty()) lastActiveProduct = a.matches.first()
-                vm.toast("${bn(a.matches.size)}টি পণ্য পাওয়া গেছে")
+                vm.announce("${bn(a.matches.size)}টি পণ্য পাওয়া গেছে")
             }
             is ParsedPosAction.AddCartItem -> {
                 lastActiveProduct = a.product
                 vm.addToCart(a.product.id, a.qty, a.unitPrice, a.unitLabel)
-                vm.toast("${a.product.name} (${a.unitLabel}) x${bn(a.qty)} যোগ হয়েছে")
+                vm.announce("${a.product.name} ${a.unitLabel} ${bn(a.qty)} যোগ হয়েছে")
             }
             is ParsedPosAction.SetCartQty -> {
                 lastActiveProduct = a.product
                 vm.setProductCartQty(a.product.id, a.qty, a.unitPrice, a.unitLabel)
-                vm.toast("${a.product.name} পরিমাণ ${bn(a.qty)} করা হয়েছে")
+                vm.announce("${a.product.name}-এর পরিমাণ ${bn(a.qty)} করা হয়েছে")
             }
             is ParsedPosAction.DeltaCartQty -> {
                 lastActiveProduct = a.product
                 val currentQty = vm.cart.filter { it.productId == a.product.id }.sumOf { it.qty }
                 val targetQty = (currentQty + a.deltaQty).coerceAtLeast(0)
                 vm.setProductCartQty(a.product.id, targetQty, a.unitPrice, a.unitLabel)
-                vm.toast("${a.product.name} এখন ${bn(targetQty)}টি")
+                vm.announce("${a.product.name} এখন ${bn(targetQty)}টি")
             }
             is ParsedPosAction.RemoveCartItem -> {
                 if (vm.removeProductFromCart(a.product.id)) {
-                    vm.toast("${a.product.name} কার্ট থেকে বাদ দেওয়া হয়েছে")
+                    vm.announce("${a.product.name} বাদ দেওয়া হয়েছে — ১০ সেকেন্ডের মধ্যে আনডু করুন")
                 } else {
                     vm.toast("${a.product.name} কার্টে নেই!")
                 }
@@ -146,7 +170,7 @@ fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
                 if (a.product != null) {
                     lastActiveProduct = a.product
                     vm.updateProductRate(a.product.id, a.rate, a.unit)
-                    vm.toast("${a.product.name}-এর নতুন দাম ${taka(a.rate)}")
+                    vm.announce("${a.product.name}-এর নতুন দাম ${taka(a.rate)}")
                 } else {
                     newProductDraft = Triple(a.rawProduct, a.rate, a.unit)
                 }
@@ -158,7 +182,7 @@ fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
                 val cust = a.customer ?: vm.customerId?.let { vm.customer(it) }
                 if (cust != null) {
                     vm.addDueToCustomer(cust.id, a.amount)
-                    vm.toast("${cust.name}-এর বাকিতে ${taka(a.amount)} যোগ হয়েছে")
+                    vm.announce("${cust.name}-এর বাকিতে ${taka(a.amount)} যোগ হয়েছে")
                 } else {
                     vm.toast("কাস্টমার পাওয়া যায়নি: ${a.rawPerson ?: ""}")
                 }
@@ -168,12 +192,32 @@ fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
                 aliasTarget = ""
                 showAliasDialog = true
             }
+            ParsedPosAction.UndoLastAction -> vm.undoLastAction()
+            ParsedPosAction.HoldCurrentCart -> {
+                if (vm.cart.isEmpty()) vm.toast("কার্ট খালি — হোল্ড করার কিছু নেই")
+                else vm.holdCurrentCart()
+            }
+            ParsedPosAction.ClearCart -> {
+                if (vm.cart.isEmpty()) vm.toast("কার্ট আগেই খালি")
+                else vm.clearCart()
+            }
+            is ParsedPosAction.RestoreHeldByCustomer -> vm.restoreHeldByCustomer(a.query)
+            ParsedPosAction.SpeakCartSummary -> vm.speakCartSummary()
         }
     }
 
-    fun handleText(text: String) {
+    fun handleText(text: String, fromVoice: Boolean = false) {
         val clean = text.trim()
         if (clean.isEmpty()) return
+
+        if (fromVoice) {
+            val norm = clean.lowercase().replace(Regex("\\s+"), " ")
+            val now = System.currentTimeMillis()
+            if (norm == lastVoiceText && now - lastVoiceTime < 3500L) return
+            lastVoiceText = norm
+            lastVoiceTime = now
+        }
+
         transcript = clean
         val parsed = meaningEngine.interpret(
             rawText = clean,
@@ -198,7 +242,7 @@ fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
         }
     }
 
-    voice.onFinal = { handleText(it) }
+    voice.onFinal = { handleText(it, fromVoice = true) }
     DisposableEffect(Unit) { onDispose { voice.release() } }
 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -212,14 +256,27 @@ fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
 
     Column(Modifier.fillMaxSize()) {
         SkHeader("ভয়েস দিয়ে অর্ডার", "অফলাইন মডেল + আঞ্চলিক শব্দ DB", onBack = onBack) {
-            TextButton(onClick = {
-                aliasSource = ""
-                aliasTarget = ""
-                showAliasDialog = true
-            }) {
-                Text("+ আঞ্চলিক শব্দ", fontWeight = FontWeight.Bold, color = Sk.brand700, fontSize = 12.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = {
+                    aliasSource = ""
+                    aliasTarget = ""
+                    showAliasDialog = true
+                }) {
+                    Text("+ আঞ্চলিক শব্দ", fontWeight = FontWeight.Bold, color = Sk.brand700, fontSize = 12.sp)
+                }
+                TextButton(onClick = { vm.ttsEnabled = !vm.ttsEnabled }) {
+                    Text(
+                        if (vm.ttsEnabled) "🔊 TTS" else "🔇 TTS",
+                        fontWeight = FontWeight.Bold,
+                        color = if (vm.ttsEnabled) Sk.brand700 else Sk.ink500,
+                        fontSize = 12.sp
+                    )
+                }
             }
         }
+
+        UndoBar(vm)
+
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             LazyColumn(
                 Modifier.widthIn(max = 640.dp).fillMaxHeight(),
@@ -242,10 +299,35 @@ fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
                             voice.isListening -> voice.status
                             transcript.isNotEmpty() -> "“$transcript”"
                             voice.status.isNotEmpty() -> voice.status
-                            else -> "মাইক চাপুন বা নিচে বাংলায় লিখে টেস্ট করুন"
+                            else -> "মাইক চাপুন বা নিচে বাংলায় লিখে টেস্ট করুন"
                         }
                         Text(line, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Sk.ink800, textAlign = TextAlign.Center)
-                        Text("চলতি কাস্টমার: ${vm.customerName} · DB পণ্য: ${bn(vm.products.size)}টি", fontSize = 12.sp, color = Sk.ink500, modifier = Modifier.padding(top = 4.dp))
+
+                        val curCustomer = vm.customerId?.let { vm.customer(it) }
+                        val dueText = curCustomer?.let { " · বাকি ${taka(it.due)}" } ?: ""
+                        Text(
+                            "চলতি কাস্টমার: ${vm.customerName}$dueText · DB পণ্য: ${bn(vm.products.size)}টি",
+                            fontSize = 12.sp,
+                            color = Sk.ink500,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+
+                        TextButton(onClick = { speakCurrentCustomer() }) {
+                            Text(
+                                "🔊 চলতি কাস্টমার শুনুন",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Sk.brand700
+                            )
+                        }
+                        TextButton(onClick = { vm.speakCartSummary() }) {
+                            Text(
+                                "🛒 কার্টের তথ্য শুনুন",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Sk.brand700
+                            )
+                        }
                     }
                 }
                 item {
@@ -259,7 +341,7 @@ fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
                             onClick = { if (voice.isListening && voice.continuous) voice.stop() else begin(true) },
                             modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = if (voice.isListening && voice.continuous) Sk.red else Sk.ink700)
-                        ) { Text(if (voice.isListening && voice.continuous) "⏹ বন্ধ" else "🔄 কন্টিনিউয়াস", fontWeight = FontWeight.Bold) }
+                        ) { Text(if (voice.isListening && voice.continuous) "⏹ বন্ধ ও পাঠান" else "🔄 কন্টিনিউয়াস", fontWeight = FontWeight.Bold) }
                     }
                 }
                 item {
@@ -269,13 +351,13 @@ fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
                             onValueChange = { manualInput = it },
                             modifier = Modifier.weight(1f),
                             singleLine = true,
-                            placeholder = { Text("ভয়েস টেক্সট টেস্ট করুন (যেমন: ৫০০ গ্রাম চাইল দাও)") },
+                            placeholder = { Text("ভয়েস টেক্সট টেস্ট করুন (যেমন: কার্টের তথ্য বলো)") },
                             shape = RoundedCornerShape(12.dp)
                         )
                         Button(
                             onClick = {
                                 if (manualInput.isNotBlank()) {
-                                    handleText(manualInput)
+                                    handleText(manualInput, fromVoice = false)
                                     manualInput = ""
                                 }
                             },
@@ -286,7 +368,7 @@ fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
                 }
                 item {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("সাজেশন ছাড়া সরাসরি কার্টে/খাতায় যোগ", fontSize = 13.sp, color = Sk.ink600, modifier = Modifier.weight(1f))
+                        Text("সাজেশন ছাড়া সরাসরি কার্টে/খাতায় যোগ", fontSize = 13.sp, color = Sk.ink600, modifier = Modifier.weight(1f))
                         Switch(checked = direct, onCheckedChange = { direct = it })
                     }
                 }
@@ -298,11 +380,16 @@ fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
                             "কাস্টমার রহিম মিয়া, ২ কেজি চাইল আর ৫০০ গ্রাম মুগ ডাল",
                             "মিনিকেট চাল পরিমাণ ৩ কেজি করো",
                             "বেগুন ৫০ টাকা কেজি",
-                            "রহিম ভাই ১০ টাকা বাইর নিছে কালকে দেবা চাইছে"
+                            "রহিম ভাই ১০ টাকা বাইর নিছে কালকে দেবা চাইছে",
+                            "কার্টের তথ্য বলো",
+                            "কার্ট হোল্ড করো",
+                            "রহিমের কার্ট আনো",
+                            "কার্ট খালি করো",
+                            "আনডু"
                         ).forEach { ex ->
                             Box(
                                 Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(20.dp)).background(Sk.brand50)
-                                    .clickable { handleText(ex) }.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .clickable { handleText(ex, fromVoice = false) }.padding(horizontal = 12.dp, vertical = 8.dp)
                             ) { Text("“$ex”", fontSize = 13.sp, color = Sk.brand700) }
                         }
                     }
@@ -319,7 +406,7 @@ fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
                                         Button(
                                             onClick = {
                                                 vm.addToCart(p.id, 1, p.price)
-                                                vm.toast("${p.name} কার্টে যোগ হয়েছে")
+                                                vm.announce("${p.name} কার্টে যোগ হয়েছে")
                                             },
                                             shape = RoundedCornerShape(8.dp),
                                             contentPadding = PaddingValues(horizontal = 10.dp),
@@ -401,7 +488,7 @@ fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
             onSave = {
                 if (aliasSource.isNotBlank() && aliasTarget.isNotBlank()) {
                     aliasStore.upsertAlias(aliasSource, aliasTarget, "DAILY")
-                    vm.toast("“$aliasSource” → “$aliasTarget” সেভ হয়েছে")
+                    vm.announce("“$aliasSource” → “$aliasTarget” সেভ হয়েছে")
                     showAliasDialog = false
                 }
             }

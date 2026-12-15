@@ -18,15 +18,6 @@ import kotlinx.coroutines.flow.callbackFlow
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * ভয়েস ইঞ্জিন — ভেতরে Android-এর SpeechRecognizer (Google Voice) ব্যবহার করে।
- *
- * নোট:
- *  - shruti-bengali.cact হলো Whistle/Needle ইঞ্জিনের মডেল, যা CactusSTT (Whisper API)
- *    দিয়ে লোড করা যায় না, এবং CactusJNI SDK-তে public নয়।
- *  - ভবিষ্যতে Cactus যদি Whistle-এর জন্য public streaming API প্রকাশ করে, তখন এই ক্লাস
- *    সরাসরি Cactus-এ সুইচ করা যাবে। ততক্ষণ পর্যন্ত SpeechRecognizer-ই নিরাপদ পথ।
- */
 class ShrutiCactusEngine(
     private val context: Context,
     @Suppress("unused") private val assetName: String = "shruti-bengali.cact",
@@ -38,17 +29,14 @@ class ShrutiCactusEngine(
     companion object {
         private const val TAG = "ShrutiCactusEngine"
         private const val RESTART_DELAY_MS = 450L
-        private const val SILENCE_LENGTH_MS = 5000L
+        // ৫ → ৮ সেকেন্ড: কন্টিনিউয়াসে কম সেগমেন্ট-স্প্লিট
+        private const val SILENCE_LENGTH_MS = 8000L
     }
 
     private var speechRecognizer: SpeechRecognizer? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val closed = AtomicBoolean(false)
 
-    /**
-     * MainActivity থেকে কল হলে null রিটার্ন করে। Cactus মডেল প্রস্তুত করার দরকার নেই,
-     * কারণ আমরা SpeechRecognizer ব্যবহার করছি।
-     */
     @Suppress("unused")
     suspend fun prepareModelFile(): File? = null
 
@@ -56,8 +44,7 @@ class ShrutiCactusEngine(
         closed.set(false)
 
         val hasPermission = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO
+            context, Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
 
         if (!hasPermission) {
@@ -67,37 +54,28 @@ class ShrutiCactusEngine(
         }
 
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            trySend(
-                OfflineSttEvent.Error(
-                    "ভয়েস সার্ভিস পাওয়া যায়নি। ফোনের সেটিংসে Google অ্যাপ চালু করুন।"
-                )
-            )
+            trySend(OfflineSttEvent.Error("ভয়েস সার্ভিস পাওয়া যায়নি। ফোনের সেটিংসে Google অ্যাপ চালু করুন।"))
             close()
             return@callbackFlow
         }
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-            )
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            putExtra(
-                RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                SILENCE_LENGTH_MS
-            )
-            putExtra(
-                RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                SILENCE_LENGTH_MS
-            )
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCE_LENGTH_MS)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCE_LENGTH_MS)
         }
 
         fun scheduleRestart() {
             if (closed.get()) return
             mainHandler.postDelayed({
                 if (closed.get()) return@postDelayed
+                if (TtsSpeaker.globalSpeaking) {
+                    scheduleRestart()
+                    return@postDelayed
+                }
                 try {
                     speechRecognizer?.startListening(intent)
                 } catch (e: Exception) {
@@ -110,7 +88,6 @@ class ShrutiCactusEngine(
             override fun onReadyForSpeech(params: Bundle?) {
                 if (!closed.get()) trySend(OfflineSttEvent.Ready)
             }
-
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
@@ -122,7 +99,6 @@ class ShrutiCactusEngine(
                     trySend(OfflineSttEvent.Error("মাইক্রোফোন অনুমতি দেওয়া হয়নি।"))
                     close()
                 } else {
-                    // Continuous mode: recoverable error হলেও আবার শুনতে থাকবে
                     scheduleRestart()
                 }
             }
@@ -133,7 +109,6 @@ class ShrutiCactusEngine(
                 if (!matches.isNullOrEmpty() && matches[0].isNotBlank()) {
                     trySend(OfflineSttEvent.FinalSegment(matches[0]))
                 }
-                // কথা বলা শেষ হলে আবার চালু হবে (আগের কোডের মতো)
                 scheduleRestart()
             }
 

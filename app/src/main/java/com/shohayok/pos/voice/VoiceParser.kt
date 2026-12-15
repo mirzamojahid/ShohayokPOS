@@ -76,13 +76,6 @@ object VoiceParser {
     }
 }
 
-/**
- * Offline Meaning Engine:
- * - DB-তে থাকা যেকোনো নতুন/পুরনো পণ্যের ওপর কাজ করে
- * - Unit + Qty conversion (যেমন: ৫০০ গ্রাম = 0.5x কেজি দাম, ২ কেজি = 2x দাম, ৩ পিস = 3x দাম)
- * - কার্ট add / qty set / delta (+ বা -) / remove
- * - কাস্টমার সিলেক্ট, পণ্য সার্চ, রেট আপডেট, বাকি এন্ট্রি এবং অজানা পণ্য নতুন যোগ করার সাজেশন
- */
 class PosMeaningEngine(
     private val aliasProvider: () -> Map<String, String> = { emptyMap() }
 ) {
@@ -116,6 +109,33 @@ class PosMeaningEngine(
     private val customerWords = setOf("কাস্টমার", "গ্রাহক", "সিলেক্ট", "select", "ধরো")
     private val creditWords = setOf("বাকি", "ধার", "নিছে", "নিল", "দিবো", "দেবা", "পাওনা")
 
+    private val undoWords = listOf(
+        "আনডু", "undo", "আগের অবস্থা", "পূর্বাবস্থা", "পূর্বাবস্থায়",
+        "ফিরিয়ে আন", "ফিরিয়ে দাও", "ফিরিয়ে আন", "ফিরিয়ে দাও",
+        "শেষ কাজ বাতিল", "শেষটা ফিরিয়ে", "back"
+    )
+    private val holdTriggers = listOf("হোল্ড কর", "কার্ট হোল্ড", "হিসাব হোল্ড", "hold cart", "hold current")
+    private val clearTriggers = listOf("কার্ট খালি", "কার্ট মুছে", "কার্ট ক্লিয়ার", "clear cart", "সব বাদ দাও")
+    private val restoreTriggers = listOf(
+        "কার্ট আন", "কার্ট সক্রিয়", "কার্ট চালু",
+        "activate cart", "switch cart", "কার্ট ফেরত"
+    )
+
+    private val cartSummaryTriggers = listOf(
+        "কার্টের তথ্য", "কার্টে কী", "কার্টে কি", "কার্টের অবস্থা",
+        "কার্ট বলো", "কার্ট সামারি", "কার্টের সার",
+        "কার্টে কী কী", "কার্টে কি কি", "কার্ট এ কি",
+        "কার্ট দেখাও", "কার্ট দেখান",
+        "what in cart", "cart summary", "cart info"
+    )
+
+    private val customerQueryStop = setOf(
+        "কার্ট", "আনো", "আন", "আনেন", "সক্রিয়", "করো", "করেন", "চালু",
+        "activate", "cart", "switch", "ফেরত", "ফিরিয়ে", "দাও", "দেও",
+        "দেখাও", "দেখান", "এর", "টা", "টি", "হোল্ড", "hold", "কর",
+        "হিসাব", "মুছে", "ক্লিয়ার", "clear", "এবং", "আর", "and"
+    )
+
     fun interpret(
         rawText: String,
         products: List<Product>,
@@ -128,6 +148,17 @@ class PosMeaningEngine(
             .trim()
 
         val normalized = applyAliases(baseNorm, aliasProvider())
+
+        // ০. বিশেষ কমান্ড
+        if (isUndoCommand(normalized)) return listOf(ParsedPosAction.UndoLastAction)
+        if (isCartSummaryCommand(normalized)) return listOf(ParsedPosAction.SpeakCartSummary)
+        if (holdTriggers.any { normalized.contains(it) }) return listOf(ParsedPosAction.HoldCurrentCart)
+        if (clearTriggers.any { normalized.contains(it) }) return listOf(ParsedPosAction.ClearCart)
+        if (restoreTriggers.any { normalized.contains(it) }) {
+            val q = extractCustomerQuery(normalized)
+            return listOf(ParsedPosAction.RestoreHeldByCustomer(q))
+        }
+
         val tokens = normalized.split(" ").filter { it.isNotBlank() }
 
         val clauses = mutableListOf<MutableList<String>>(mutableListOf())
@@ -159,7 +190,7 @@ class PosMeaningEngine(
                 }
             }
 
-            // 2. Credit / Due entry (e.g. "রহিম ভাই 10 টাকা বাকি নিছে কালকে দেবা চাইছে")
+            // 2. Credit / Due entry
             if (numberVal != null && clause.any { it in creditWords } && unit == null) {
                 val dueTomorrow = clauseStr.contains("কালকে") || clauseStr.contains("আগামীকাল")
                 val personQuery = clause.filterNot {
@@ -171,7 +202,7 @@ class PosMeaningEngine(
                 continue
             }
 
-            // 3. Rate / Price update (e.g. "বেগুন 10 টাকা কেজি")
+            // 3. Rate / Price update
             if (numberVal != null && clause.any { it in setOf("টাকা", "রেট", "দাম", "দর") }) {
                 val prod = findProduct(clause, products)
                 if (prod != null) activeProduct = prod
@@ -191,7 +222,7 @@ class PosMeaningEngine(
                 continue
             }
 
-            // 5. Cart operations (Add / Set Qty / Delta / Remove)
+            // 5. Cart operations
             val prod = findProduct(clause, products)
                 ?: if (clause.any { it in deleteWords || it in setOf("পরিমাণ", "qty", "কোয়ান্টিটি", "বাড়াও", "কমাও") }) activeProduct else null
 
@@ -211,30 +242,24 @@ class PosMeaningEngine(
                     val sign = if (clause.any { it in setOf("কমাও", "কমিয়ে") }) -1 else 1
                     actions.add(
                         ParsedPosAction.DeltaCartQty(
-                            product = prod,
-                            deltaQty = sign * calc.cartQty,
-                            unit = calc.spokenUnit,
-                            unitPrice = calc.calculatedPrice,
+                            product = prod, deltaQty = sign * calc.cartQty,
+                            unit = calc.spokenUnit, unitPrice = calc.calculatedPrice,
                             unitLabel = calc.displayLabel
                         )
                     )
                 } else if (isSet) {
                     actions.add(
                         ParsedPosAction.SetCartQty(
-                            product = prod,
-                            qty = calc.cartQty,
-                            unit = calc.spokenUnit,
-                            unitPrice = calc.calculatedPrice,
+                            product = prod, qty = calc.cartQty,
+                            unit = calc.spokenUnit, unitPrice = calc.calculatedPrice,
                             unitLabel = calc.displayLabel
                         )
                     )
                 } else {
                     actions.add(
                         ParsedPosAction.AddCartItem(
-                            product = prod,
-                            qty = calc.cartQty,
-                            unit = calc.spokenUnit,
-                            unitPrice = calc.calculatedPrice,
+                            product = prod, qty = calc.cartQty,
+                            unit = calc.spokenUnit, unitPrice = calc.calculatedPrice,
                             unitLabel = calc.displayLabel
                         )
                     )
@@ -242,7 +267,7 @@ class PosMeaningEngine(
                 continue
             }
 
-            // 6. Unknown product with qty/unit/cart cue -> Suggest adding to DB
+            // 6. Unknown product suggestion
             val rawProdName = extractProductPhrase(clause)
             val hasOrderCue = numberVal != null || unit != null ||
                     clause.any { it in setOf("কার্ট", "কার্টে", "এড", "add", "দাও", "দেও", "লাগবে", "নিব", "নেব") }
@@ -263,6 +288,27 @@ class PosMeaningEngine(
         return actions
     }
 
+    private fun isUndoCommand(text: String): Boolean = undoWords.any { text.contains(it) }
+
+    private fun isCartSummaryCommand(text: String): Boolean =
+        cartSummaryTriggers.any { text.contains(it) }
+
+    private fun extractCustomerQuery(text: String): String {
+        val tokens = text.split(" ").filter { it.isNotBlank() }
+        val out = mutableListOf<String>()
+        for (t in tokens) {
+            if (t in customerQueryStop) continue
+            var cleaned = t
+            for (suffix in listOf("য়ের", "ের")) {
+                if (cleaned.endsWith(suffix) && cleaned.length > suffix.length + 1) {
+                    cleaned = cleaned.dropLast(suffix.length); break
+                }
+            }
+            if (cleaned.length >= 2) out.add(cleaned)
+        }
+        return out.joinToString(" ").trim()
+    }
+
     fun resolveUnitAndQty(product: Product, spokenQty: Double, spokenUnit: String?): UnitQtyResult {
         val baseUnit = product.unit.lowercase().ifBlank { "pcs" }
         val baseQty = product.unitQty.takeIf { it > 0.0 } ?: 1.0
@@ -271,10 +317,8 @@ class PosMeaningEngine(
         if (u == null) {
             val count = spokenQty.roundToInt().coerceAtLeast(1)
             return UnitQtyResult(
-                rawQty = spokenQty,
-                spokenUnit = baseUnit,
-                cartQty = count,
-                calculatedPrice = product.price,
+                rawQty = spokenQty, spokenUnit = baseUnit,
+                cartQty = count, calculatedPrice = product.price,
                 displayLabel = product.size.ifBlank { "${bn(count)} ${unitToBn(baseUnit)}" }
             )
         }
@@ -299,29 +343,23 @@ class PosMeaningEngine(
             val nearInt = ratio.roundToInt()
             if (nearInt >= 1 && abs(ratio - nearInt) < 0.01) {
                 return UnitQtyResult(
-                    rawQty = spokenQty,
-                    spokenUnit = u,
-                    cartQty = nearInt,
-                    calculatedPrice = product.price,
+                    rawQty = spokenQty, spokenUnit = u,
+                    cartQty = nearInt, calculatedPrice = product.price,
                     displayLabel = product.size.ifBlank { unitToBn(baseUnit) }
                 )
             }
             val scaledPrice = ((product.price * ratio * 100.0).roundToInt() / 100.0)
             return UnitQtyResult(
-                rawQty = spokenQty,
-                spokenUnit = u,
-                cartQty = 1,
-                calculatedPrice = scaledPrice.coerceAtLeast(1.0),
+                rawQty = spokenQty, spokenUnit = u,
+                cartQty = 1, calculatedPrice = scaledPrice.coerceAtLeast(1.0),
                 displayLabel = label
             )
         }
 
         val fallbackCount = spokenQty.roundToInt().coerceAtLeast(1)
         return UnitQtyResult(
-            rawQty = spokenQty,
-            spokenUnit = u,
-            cartQty = fallbackCount,
-            calculatedPrice = product.price,
+            rawQty = spokenQty, spokenUnit = u,
+            cartQty = fallbackCount, calculatedPrice = product.price,
             displayLabel = label
         )
     }

@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.shohayok.pos.data.Customer
+import com.shohayok.pos.ui.components.FloatingQuickActions
 import com.shohayok.pos.ui.components.SkCard
 import com.shohayok.pos.ui.form.CustomerFormDialog
 import com.shohayok.pos.ui.theme.Sk
@@ -86,16 +87,29 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
                     val full = maxWidth >= 900.dp
                     val content: @Composable () -> Unit = {
                         when (tab) {
-                            0 -> PosScreen(vm, { overlay = Overlay.Voice }, { overlay = Overlay.Scan }, { tab = 2 }, { showNewCustomer = true })
+                            0 -> PosScreen(
+                                vm,
+                                { overlay = Overlay.Voice },
+                                { overlay = Overlay.Scan },
+                                { tab = 2 },
+                                { showNewCustomer = true }
+                            )
                             1 -> CatalogScreen(vm, { overlay = Overlay.Voice }, { overlay = Overlay.Scan })
-                            2 -> CartScreen(vm)
+                            2 -> CartScreen(vm) // 👈 আপনার বর্তমান সিগনেচার অনুযায়ী
                             3 -> CustomersScreen(vm, { overlay = Overlay.CustomerDetail(it) }, ::sellTo)
                             else -> SupplyScreen(vm)
                         }
                     }
                     if (wide) {
                         Row(Modifier.fillMaxSize()) {
-                            SideNav(tab, { tab = it }, full, vm.cartCount, { overlay = Overlay.Voice }, { overlay = Overlay.Scan })
+                            SideNav(
+                                tab = tab,
+                                onTab = { tab = it },
+                                full = full,
+                                cartCount = vm.cartCount,
+                                onVoice = { overlay = Overlay.Voice },
+                                onScan = { overlay = Overlay.Scan }
+                            )
                             Box(Modifier.weight(1f).fillMaxHeight()) { content() }
                         }
                     } else {
@@ -104,14 +118,20 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
                             NavigationBar(containerColor = Color.White, windowInsets = WindowInsets(0)) {
                                 TABS.forEachIndexed { i, t ->
                                     NavigationBarItem(
-                                        selected = tab == i, onClick = { tab = i },
+                                        selected = tab == i,
+                                        onClick = { tab = i },
                                         icon = {
                                             if (i == 2 && vm.cartCount > 0) {
-                                                BadgedBox(badge = { Badge { Text(bn(vm.cartCount)) } }) { Text(t.emoji, fontSize = 20.sp) }
+                                                BadgedBox(badge = { Badge { Text(bn(vm.cartCount)) } }) {
+                                                    Text(t.emoji, fontSize = 20.sp)
+                                                }
                                             } else Text(t.emoji, fontSize = 20.sp)
                                         },
                                         label = { Text(t.short, fontSize = 11.sp) },
-                                        colors = NavigationBarItemDefaults.colors(indicatorColor = Sk.brand100, selectedTextColor = Sk.brand700)
+                                        colors = NavigationBarItemDefaults.colors(
+                                            indicatorColor = Sk.brand100,
+                                            selectedTextColor = Sk.brand700
+                                        )
                                     )
                                 }
                             }
@@ -119,6 +139,12 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
                     }
                 }
             }
+
+            // ---------- সব স্ক্রিনের ওপরে ভাসমান 🎤/📷 কুইক অ্যাকশন ----------
+            FloatingQuickActions(
+                vm = vm,
+                onOpenScan = { overlay = Overlay.Scan }
+            )
         }
     }
 
@@ -129,14 +155,21 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
 
 @Composable
 private fun SideNav(
-    tab: Int, onTab: (Int) -> Unit, full: Boolean, cartCount: Int,
-    onVoice: () -> Unit, onScan: () -> Unit
+    tab: Int,
+    onTab: (Int) -> Unit,
+    full: Boolean,
+    cartCount: Int,
+    onVoice: () -> Unit,
+    onScan: () -> Unit
 ) {
     Surface(color = Color.White, modifier = Modifier.width(if (full) 220.dp else 88.dp).fillMaxHeight()) {
         Row {
             Column(Modifier.weight(1f).fillMaxHeight().padding(10.dp)) {
                 Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Sk.brand600), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Sk.brand600),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Text("🏪", fontSize = 20.sp)
                     }
                     if (full) {
@@ -153,29 +186,54 @@ private fun SideNav(
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(12.dp))
                             .background(if (on) Sk.brand50 else Color.Transparent)
-                            .clickable { onTab(i) }.padding(horizontal = 10.dp, vertical = 11.dp),
+                            .clickable { onTab(i) }
+                            .padding(horizontal = 10.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = if (full) Arrangement.Start else Arrangement.Center
                     ) {
                         Text(t.emoji, fontSize = 18.sp)
                         if (full) {
                             Spacer(Modifier.width(10.dp))
-                            Text(t.label, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                                color = if (on) Sk.brand700 else Sk.ink700, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                            if (i == 2 && cartCount > 0) Text(bn(cartCount), fontSize = 11.sp, color = Color.White,
-                                modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Sk.due500).padding(horizontal = 6.dp, vertical = 1.dp))
+                            Text(
+                                t.label,
+                                fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                                color = if (on) Sk.brand700 else Sk.ink700,
+                                fontSize = 14.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (i == 2 && cartCount > 0) {
+                                Text(
+                                    bn(cartCount),
+                                    fontSize = 11.sp,
+                                    color = Color.White,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Sk.due500)
+                                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
                         }
                     }
                 }
                 Spacer(Modifier.height(14.dp))
-                if (full) Text("দ্রুত যোগ", fontSize = 11.sp, color = Sk.ink400, modifier = Modifier.padding(start = 10.dp, bottom = 4.dp))
+                if (full) {
+                    Text(
+                        "দ্রুত যোগ",
+                        fontSize = 11.sp,
+                        color = Sk.ink400,
+                        modifier = Modifier.padding(start = 10.dp, bottom = 4.dp)
+                    )
+                }
                 QuickNav("🎤", "ভয়েস দিয়ে বলুন", full, onVoice)
                 QuickNav("📷", "ছবি তুলে খুঁজুন", full, onScan)
                 Spacer(Modifier.weight(1f))
                 if (full) {
                     SkCard(Modifier.fillMaxWidth(), color = Sk.ink50, borderColor = Sk.ink50) {
                         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(34.dp).clip(RoundedCornerShape(20.dp)).background(Sk.brand100), contentAlignment = Alignment.Center) {
+                            Box(
+                                Modifier.size(34.dp).clip(RoundedCornerShape(20.dp)).background(Sk.brand100),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Text("ম", fontWeight = FontWeight.ExtraBold, color = Sk.brand700)
                             }
                             Spacer(Modifier.width(8.dp))
@@ -195,7 +253,9 @@ private fun SideNav(
 @Composable
 private fun QuickNav(emoji: String, label: String, full: Boolean, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = if (full) Arrangement.Start else Arrangement.Center
     ) {
