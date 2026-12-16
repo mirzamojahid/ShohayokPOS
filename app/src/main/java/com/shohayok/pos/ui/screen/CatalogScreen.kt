@@ -27,6 +27,7 @@ import com.shohayok.pos.ui.components.*
 import com.shohayok.pos.ui.form.ProductFormDialog
 import com.shohayok.pos.ui.theme.Sk
 import com.shohayok.pos.util.bn
+import com.shohayok.pos.util.bnQty
 import com.shohayok.pos.viewmodel.AppViewModel
 
 @Composable
@@ -40,8 +41,8 @@ fun CatalogScreen(vm: AppViewModel, onOpenVoice: () -> Unit, onOpenScan: () -> U
     val q = query.trim().lowercase()
     val filtered = vm.products.filter { p ->
         p.id != MISC_ID && (cat == "all" || p.cat == cat) &&
-            (q.isEmpty() || p.name.lowercase().contains(q) || p.brand.lowercase().contains(q) ||
-                p.size.lowercase().contains(q) || p.aliases.any { it.lowercase().contains(q) })
+                (q.isEmpty() || p.name.lowercase().contains(q) || p.brand.lowercase().contains(q) ||
+                        p.size.lowercase().contains(q) || p.aliases.any { it.lowercase().contains(q) })
     }
     val qtyMap = vm.cart.groupBy { it.productId }.mapValues { e -> e.value.sumOf { it.qty } }
 
@@ -94,7 +95,7 @@ fun CatalogScreen(vm: AppViewModel, onOpenVoice: () -> Unit, onOpenScan: () -> U
                 }
                 items(filtered, key = { it.id }) { p ->
                     val priceText = prices[p.id] ?: Math.round(p.price).toString()
-                    val inCart = qtyMap[p.id] ?: 0
+                    val inCart = qtyMap[p.id] ?: 0.0
                     SkCard(Modifier.fillMaxWidth()) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             EmojiThumb(p.emoji, p.tint, 48.dp, 26)
@@ -110,7 +111,7 @@ fun CatalogScreen(vm: AppViewModel, onOpenVoice: () -> Unit, onOpenScan: () -> U
                                 Text(p.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("${p.size} · ${p.brand}", fontSize = 12.sp, color = Sk.ink500, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    if (inCart > 0) "কার্টে ${bn(inCart)}টি · এডিট করতে চাপুন" else "স্টক ${bn(p.stock)}টি · এডিট করতে চাপুন",
+                                    if (inCart > 0) "কার্টে ${bnQty(inCart)}টি · এডিট করতে চাপুন" else "স্টক ${bn(p.stock)}টি · এডিট করতে চাপুন",
                                     fontSize = 11.sp, color = if (inCart > 0) Sk.brand700 else Sk.ink400, fontWeight = FontWeight.SemiBold
                                 )
                             }
@@ -127,7 +128,7 @@ fun CatalogScreen(vm: AppViewModel, onOpenVoice: () -> Unit, onOpenScan: () -> U
                                 onClick = {
                                     val price = priceText.toDoubleOrNull() ?: p.price
                                     if (price != p.price) vm.updateProductRate(p.id, price)
-                                    vm.addToCart(p.id, 1, price)
+                                    vm.addToCart(p.id, 1.0, price)
                                     vm.toast("${p.name} কার্টে যোগ হয়েছে")
                                 },
                                 shape = RoundedCornerShape(10.dp),

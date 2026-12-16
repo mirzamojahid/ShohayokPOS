@@ -95,7 +95,7 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
                                 { showNewCustomer = true }
                             )
                             1 -> CatalogScreen(vm, { overlay = Overlay.Voice }, { overlay = Overlay.Scan })
-                            2 -> CartScreen(vm) // 👈 আপনার বর্তমান সিগনেচার অনুযায়ী
+                            2 -> CartScreen(vm) // আপনার বর্তমান সিগনেচার
                             3 -> CustomersScreen(vm, { overlay = Overlay.CustomerDetail(it) }, ::sellTo)
                             else -> SupplyScreen(vm)
                         }
@@ -140,11 +140,14 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
                 }
             }
 
-            // ---------- সব স্ক্রিনের ওপরে ভাসমান 🎤/📷 কুইক অ্যাকশন ----------
-            FloatingQuickActions(
-                vm = vm,
-                onOpenScan = { overlay = Overlay.Scan }
-            )
+            // ================== ফ্লোটিং কুইক অ্যাকশন ==================
+            // শুধু Home (0), Product (1), Cart (2) — এবং কোনো overlay না থাকলে
+            if (overlay == null && tab <= 2) {
+                FloatingQuickActions(
+                    vm = vm,
+                    onOpenScan = { overlay = Overlay.Scan }
+                )
+            }
         }
     }
 

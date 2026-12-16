@@ -28,6 +28,7 @@ import com.shohayok.pos.ui.components.*
 import com.shohayok.pos.ui.form.ProductFormDialog
 import com.shohayok.pos.ui.theme.Sk
 import com.shohayok.pos.util.bn
+import com.shohayok.pos.util.bnQty
 import com.shohayok.pos.util.taka
 import com.shohayok.pos.viewmodel.AppViewModel
 
@@ -137,7 +138,7 @@ fun PosScreen(
                         items(filtered, key = { it.id }) { p ->
                             ProductCard(
                                 p = p,
-                                qty = qtyMap[p.id] ?: 0,
+                                qty = qtyMap[p.id] ?: 0.0,
                                 onClick = {
                                     vm.addToCart(p.id)
                                     vm.toast("${p.name} কার্টে যোগ হয়েছে")
@@ -260,7 +261,7 @@ private fun QuickAction(
 @Composable
 private fun ProductCard(
     p: com.shohayok.pos.data.Product,
-    qty: Int,
+    qty: Double,
     onClick: () -> Unit
 ) {
     SkCard(
@@ -298,7 +299,7 @@ private fun ProductCard(
                             .padding(horizontal = 8.dp, vertical = 2.dp)
                     ) {
                         Text(
-                            bn(qty),
+                            bnQty(qty),
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp

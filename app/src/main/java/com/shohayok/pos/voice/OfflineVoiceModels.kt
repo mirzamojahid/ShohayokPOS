@@ -18,7 +18,7 @@ interface OfflineSttEngine {
 data class UnitQtyResult(
     val rawQty: Double,
     val spokenUnit: String?,
-    val cartQty: Int,
+    val cartQty: Double,
     val calculatedPrice: Double,
     val displayLabel: String
 )
@@ -28,21 +28,21 @@ sealed class ParsedPosAction {
     data class SearchProducts(val query: String, val matches: List<Product>) : ParsedPosAction()
     data class AddCartItem(
         val product: Product,
-        val qty: Int,
+        val qty: Double,
         val unit: String?,
         val unitPrice: Double,
         val unitLabel: String
     ) : ParsedPosAction()
     data class SetCartQty(
         val product: Product,
-        val qty: Int,
+        val qty: Double,
         val unit: String?,
         val unitPrice: Double,
         val unitLabel: String
     ) : ParsedPosAction()
     data class DeltaCartQty(
         val product: Product,
-        val deltaQty: Int,
+        val deltaQty: Double,
         val unit: String?,
         val unitPrice: Double,
         val unitLabel: String

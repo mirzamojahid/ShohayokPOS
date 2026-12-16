@@ -10,6 +10,10 @@ fun bn(v: Any): String {
     return sb.toString()
 }
 
+/** কার্ট qty-এর জন্য: 7.0 → "৭", 7.5 → "৭.৫" */
+fun bnQty(q: Double): String =
+    if (q % 1.0 == 0.0) bn(q.toInt()) else bn(q)
+
 /** ৳১,২৩৪ */
 fun taka(n: Double): String {
     val r = Math.round(n)
@@ -21,7 +25,6 @@ fun taka(n: Double): String {
 
 fun taka(n: Int): String = taka(n.toDouble())
 
-/** বাংলা/ইংরেজি অঙ্ক থেকে শুধু ইংরেজি সংখ্যা (কল / SMS এর জন্য) */
 fun phoneDigits(s: String): String {
     val sb = StringBuilder()
     for (c in s) {
@@ -34,7 +37,6 @@ fun phoneDigits(s: String): String {
     return sb.toString()
 }
 
-/** বাংলা অঙ্ক সহ যেকোনো টেক্সটকে ইংরেজি অঙ্কে */
 fun toAsciiDigits(s: String): String {
     val sb = StringBuilder(s.length)
     for (c in s) {
@@ -46,21 +48,15 @@ fun toAsciiDigits(s: String): String {
 
 private val MONTHS = listOf("জানু", "ফেব্রু", "মার্চ", "এপ্রি", "মে", "জুন", "জুলা", "আগ", "সেপ্টে", "অক্টো", "নভে", "ডিসে")
 
-/** "আজ · সকাল ১০:১৬" বা "২৫ নভে · দুপুর ১২:৪০" */
 fun fmtDate(ms: Long): String {
     val cal = java.util.Calendar.getInstance().apply { timeInMillis = ms }
     val now = java.util.Calendar.getInstance()
     val sameDay = cal.get(java.util.Calendar.YEAR) == now.get(java.util.Calendar.YEAR) &&
-        cal.get(java.util.Calendar.DAY_OF_YEAR) == now.get(java.util.Calendar.DAY_OF_YEAR)
+            cal.get(java.util.Calendar.DAY_OF_YEAR) == now.get(java.util.Calendar.DAY_OF_YEAR)
     val h = cal.get(java.util.Calendar.HOUR_OF_DAY)
     val m = cal.get(java.util.Calendar.MINUTE)
     val period = when {
-        h < 5 -> "রাত"
-        h < 12 -> "সকাল"
-        h < 15 -> "দুপুর"
-        h < 18 -> "বিকাল"
-        h < 20 -> "সন্ধ্যা"
-        else -> "রাত"
+        h < 5 -> "রাত"; h < 12 -> "সকাল"; h < 15 -> "দুপুর"; h < 18 -> "বিকাল"; h < 20 -> "সন্ধ্যা"; else -> "রাত"
     }
     val h12 = if (h % 12 == 0) 12 else h % 12
     val time = "$period ${bn(h12)}:${bn(m.toString().padStart(2, '0'))}"

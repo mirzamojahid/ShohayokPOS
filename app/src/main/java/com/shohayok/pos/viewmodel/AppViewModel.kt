@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import com.shohayok.pos.data.*
 import com.shohayok.pos.util.bn
+import com.shohayok.pos.util.bnQty
 import com.shohayok.pos.util.taka
 import com.shohayok.pos.util.toAsciiDigits
 import com.shohayok.pos.voice.ParsedPosAction
@@ -16,6 +17,7 @@ import com.shohayok.pos.voice.TtsSpeaker
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlin.math.roundToInt
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -26,9 +28,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     var ttsEnabled by mutableStateOf(true)
 
-    // ---- নতুন: floating bar vertical position (pixels) ----
-    var floatingBarY by mutableStateOf(store.getFloat("sk_float_y_px", -1f))
-        private set
+    // ---------- Floating bar Y persist ----------
+    var floatingBarY by mutableStateOf(store.getFloat("sk_float_y_px", -1f)); private set
 
     fun saveFloatingBarY(yPx: Float) {
         floatingBarY = yPx
@@ -127,9 +128,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val now = System.currentTimeMillis()
         undoStack.addLast(
             UndoSnapshot(
-                cart = cart, discount = discount, heldCarts = heldCarts,
-                customers = customers, products = products, orders = orders,
-                payments = payments, suppliers = suppliers, label = label,
+                cart = cart,
+                discount = discount,
+                heldCarts = heldCarts,
+                customers = customers,
+                products = products,
+                orders = orders,
+                payments = payments,
+                suppliers = suppliers,
+                label = label,
                 expiresAt = ttlMs?.let { now + it }
             )
         )
@@ -150,8 +157,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private inline fun <T> withSnapshot(label: String, ttlMs: Long? = null, block: () -> T): T {
         if (snapshotDepth == 0) pushSnapshot(label, ttlMs)
         snapshotDepth++
-        try { return block() }
-        finally {
+        try {
+            return block()
+        } finally {
             snapshotDepth--
             if (snapshotDepth == 0) refreshUndoState()
         }
@@ -218,15 +226,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val updatedUnit = newUnit ?: existing.unit
             val updatedSize = if (newUnit != null) {
                 val uBn = when (newUnit) {
-                    "kg" -> "কেজি"; "g" -> "গ্রাম"; "l" -> "লিটার"; "ml" -> "মিলি"
-                    "packet" -> "প্যাকেট"; else -> "পিস"
+                    "kg" -> "কেজি"
+                    "g" -> "গ্রাম"
+                    "l" -> "লিটার"
+                    "ml" -> "মিলি"
+                    "packet" -> "প্যাকেট"
+                    else -> "পিস"
                 }
                 "১ $uBn"
             } else existing.size
             updateProduct(
                 existing.copy(
-                    price = newPrice, minPrice = newPrice,
-                    unit = updatedUnit, unitQty = if (newUnit != null) 1.0 else existing.unitQty,
+                    price = newPrice,
+                    minPrice = newPrice,
+                    unit = updatedUnit,
+                    unitQty = if (newUnit != null) 1.0 else existing.unitQty,
                     size = updatedSize
                 )
             )
@@ -236,7 +250,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- হিসাব ----------
     val subtotal: Double get() = cart.sumOf { it.price * it.qty }
     val total: Double get() = (subtotal - discount).coerceAtLeast(0.0)
-    val cartCount: Int get() = cart.sumOf { it.qty }
+    val cartCount: Int get() = cart.sumOf { it.qty }.roundToInt()
 
     fun product(id: Int): Product? =
         products.firstOrNull { it.id == id } ?: ProductRepository.byId(id)
@@ -251,7 +265,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- কার্ট ----------
-    fun addToCart(productId: Int, qty: Int = 1, price: Double? = null, unitLabel: String = "") {
+    fun addToCart(productId: Int, qty: Double = 1.0, price: Double? = null, unitLabel: String = "") {
         val p = product(productId) ?: return
         withSnapshot("যোগ: ${p.name}") {
             val list = cart.toMutableList()
@@ -264,17 +278,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (idx >= 0) {
                 val old = list[idx]
                 list[idx] = old.copy(
-                    qty = old.qty + qty, price = effectivePrice,
+                    qty = old.qty + qty,
+                    price = effectivePrice,
                     unitLabel = unitLabel.ifBlank { old.unitLabel }
                 )
-            } else list.add(CartItem(productId, qty, effectivePrice, unitLabel))
+            } else {
+                list.add(CartItem(productId, qty, effectivePrice, unitLabel))
+            }
             updateCart(list)
         }
     }
 
-    fun setProductCartQty(productId: Int, qty: Int, price: Double? = null, unitLabel: String = "") {
+    fun setProductCartQty(productId: Int, qty: Double, price: Double? = null, unitLabel: String = "") {
         val p = product(productId) ?: return
-        if (qty <= 0) { removeProductFromCart(productId); return }
+        if (qty <= 0.0) {
+            removeProductFromCart(productId)
+            return
+        }
         withSnapshot("পরিমাণ: ${p.name}") {
             val list = cart.toMutableList()
             val idx = list.indexOfFirst { it.productId == productId }
@@ -282,25 +302,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (idx >= 0) {
                 val old = list[idx]
                 list[idx] = old.copy(
-                    qty = qty, price = effectivePrice,
+                    qty = qty,
+                    price = effectivePrice,
                     unitLabel = unitLabel.ifBlank { old.unitLabel }
                 )
-            } else list.add(CartItem(productId, qty, effectivePrice, unitLabel))
+            } else {
+                list.add(CartItem(productId, qty, effectivePrice, unitLabel))
+            }
             updateCart(list)
         }
     }
 
-    fun setQtyAt(index: Int, qty: Int) {
+    fun setQtyAt(index: Int, qty: Double) {
         if (index !in cart.indices) return
         withSnapshot("পরিমাণ পরিবর্তন") {
             val list = cart.toMutableList()
-            if (qty <= 0) list.removeAt(index) else list[index] = list[index].copy(qty = qty)
+            if (qty <= 0.0) list.removeAt(index)
+            else list[index] = list[index].copy(qty = qty)
             updateCart(list)
         }
     }
 
-    fun removeAt(index: Int) = setQtyAt(index, 0)
+    fun removeAt(index: Int) = setQtyAt(index, 0.0)
 
+    /** বাদ দেওয়া → ১০ সেকেন্ডের উইন্ডোতেই কেবল আনডু সম্ভব */
     fun removeProductFromCart(productId: Int): Boolean {
         if (cart.none { it.productId == productId }) return false
         val name = product(productId)?.name ?: "আইটেম"
@@ -322,7 +347,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- কাস্টমার ----------
     fun setCustomer(name: String, id: Int?) {
         withSnapshot("কাস্টমার: $name") {
-            customerName = name; customerId = id
+            customerName = name
+            customerId = id
             store.putString("sk_customer", name)
             store.putInt("sk_customer_id", id ?: -1)
         }
@@ -429,16 +455,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val saleTotal = total
             val actualPaid = paid.coerceIn(0.0, saleTotal)
             val dueAmount = (saleTotal - actualPaid).coerceAtLeast(0.0)
+
             val order = OrderRecord(
                 id = (1005 + orders.size).toString(),
-                customerId = customerId, customerName = customerName,
-                items = cart, total = saleTotal, paid = actualPaid, due = dueAmount,
-                method = paymentMethod, date = System.currentTimeMillis()
+                customerId = customerId,
+                customerName = customerName,
+                items = cart,
+                total = saleTotal,
+                paid = actualPaid,
+                due = dueAmount,
+                method = paymentMethod,
+                date = System.currentTimeMillis()
             )
             orders = listOf(order) + orders
             store.save("sk_orders", orders) { it.toJson() }
+
             val cid = customerId
             if (cid != null && dueAmount > 0) addDueToCustomer(cid, dueAmount)
+
             discount = 0.0
             updateCart(emptyList())
         }
@@ -530,7 +564,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun applyVoiceActions(actions: List<ParsedPosAction>): List<String> {
         if (actions.isEmpty()) return emptyList()
         if (actions.size == 1 && actions[0] is ParsedPosAction.UndoLastAction) {
-            undoLastAction(); return emptyList()
+            undoLastAction()
+            return emptyList()
         }
         val messages = mutableListOf<String>()
         val mutating = actions.any { it.isMutating() }
@@ -555,21 +590,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         is ParsedPosAction.AddCartItem -> {
             addToCart(a.product.id, a.qty, a.unitPrice, a.unitLabel)
-            "${a.product.name} ${bn(a.qty)} যোগ হয়েছে"
+            "${a.product.name} ${bnQty(a.qty)} যোগ হয়েছে"
         }
         is ParsedPosAction.SetCartQty -> {
             setProductCartQty(a.product.id, a.qty, a.unitPrice, a.unitLabel)
-            "${a.product.name}-এর পরিমাণ ${bn(a.qty)} সেট"
+            "${a.product.name}-এর পরিমাণ ${bnQty(a.qty)} সেট"
         }
         is ParsedPosAction.DeltaCartQty -> {
             val delta = a.deltaQty
-            if (delta >= 0) {
+            if (delta >= 0.0) {
                 addToCart(a.product.id, delta, a.unitPrice, a.unitLabel)
-                "${a.product.name} ${bn(delta)} বাড়ানো হয়েছে"
+                "${a.product.name} ${bnQty(delta)} বাড়ানো হয়েছে"
             } else {
                 val cur = cart.filter { it.productId == a.product.id }.sumOf { it.qty }
-                setProductCartQty(a.product.id, (cur + delta).coerceAtLeast(0), a.unitPrice, a.unitLabel)
-                "${a.product.name} ${bn(-delta)} কমানো হয়েছে"
+                val target = (cur + delta).coerceAtLeast(0.0)
+                setProductCartQty(a.product.id, target, a.unitPrice, a.unitLabel)
+                "${a.product.name} ${bnQty(-delta)} কমানো হয়েছে, এখন ${bnQty(target)}"
             }
         }
         is ParsedPosAction.RemoveCartItem -> {
@@ -612,7 +648,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- TTS helpers ----------
     fun speakCartSummary() {
-        if (cart.isEmpty()) { announce("কার্ট খালি"); return }
+        if (cart.isEmpty()) {
+            announce("কার্ট খালি")
+            return
+        }
         val sb = StringBuilder()
         sb.append("কার্টে ${bn(cart.size)} ধরনের পণ্য আছে। ")
         cart.forEach { item ->
@@ -620,10 +659,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val name = p?.name ?: "আইটেম"
             val unitPart = if (item.unitLabel.isNotBlank()) " (${item.unitLabel})" else ""
             val lineTotal = item.qty * item.price
-            sb.append("$name$unitPart, ${bn(item.qty)}টি, ${taka(lineTotal)}। ")
+            sb.append("$name$unitPart, ${bnQty(item.qty)}, ${taka(lineTotal)}। ")
         }
-        sb.append("মোট ${taka(total)}। ")
-        sb.append("কাস্টমার ${customerName}।")
+        sb.append("মোট ${taka(total)}। কাস্টমার ${customerName}।")
         announce(sb.toString())
     }
 
@@ -632,6 +670,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val name = p?.name ?: "আইটেম"
         val unitPart = if (item.unitLabel.isNotBlank()) ", ${item.unitLabel}" else ""
         val lineTotal = item.qty * item.price
-        announce("$name$unitPart, ${bn(item.qty)}টি, ${taka(lineTotal)}")
+        announce("$name$unitPart, ${bnQty(item.qty)}, ${taka(lineTotal)}")
     }
 }

@@ -23,8 +23,9 @@ import com.shohayok.pos.ui.form.CustomerFormDialog
 import com.shohayok.pos.ui.theme.Sk
 import com.shohayok.pos.util.*
 import com.shohayok.pos.viewmodel.AppViewModel
+import kotlin.math.roundToInt
 
-private data class DetailLine(val emoji: String, val name: String, val size: String, val qty: Int, val price: Int)
+private data class DetailLine(val emoji: String, val name: String, val size: String, val qty: Double, val price: Int)
 
 private data class DetailOrder(
     val id: String, val date: String, val items: Int, val total: Double, val paid: Double, val due: Double,
@@ -36,9 +37,9 @@ private data class DetailTxn(val label: String, val date: String, val amount: Do
 /** করিম ভাইয়ের ডেমো অর্ডার (ফ্লাটার অ্যাপের মতো) */
 private val demoOrdersForKarim = listOf(
     DetailOrder("১০০৪", "আজ · সকাল ১০:১৬", 4, 3630.0, 1180.0, 2450.0, "ক্যাশ", listOf(
-        DetailLine("🫘", "মসুর ডাল (দেশি)", "১ কেজি", 2, 120),
-        DetailLine("🫗", "রূপচাঁদা সয়াবিন", "১ লিটার", 1, 190),
-        DetailLine("🌾", "মিনিকেট চাল", "৫০ কেজি বস্তা", 1, 3200))),
+        DetailLine("🫘", "মসুর ডাল (দেশি)", "১ কেজি", 2.0, 120),
+        DetailLine("🫗", "রূপচাঁদা সয়াবিন", "১ লিটার", 1.0, 190),
+        DetailLine("🌾", "মিনিকেট চাল", "৫০ কেজি বস্তা", 1.0, 3200))),
     DetailOrder("১০০৩", "২৫ নভে · সকাল ৯:৪০", 4, 820.0, 630.0, 190.0, "ক্যাশ", emptyList()),
     DetailOrder("১০০২", "৬ নভে · দুপুর ১২:৪০", 4, 1765.0, 1765.0, 0.0, "বাংলা QR", emptyList()),
     DetailOrder("১০০১", "৮ নভে · সকাল ৮:৪০", 5, 338.0, 338.0, 0.0, "ক্যাশ", emptyList())
@@ -60,7 +61,7 @@ fun CustomerDetailScreen(vm: AppViewModel, customerId: Int, onBack: () -> Unit, 
 
     val real = vm.orders.filter { it.customerId == c.id }.map { o ->
         DetailOrder(
-            o.id.let { bn(it) }, fmtDate(o.date), o.items.sumOf { it.qty }, o.total, o.paid, o.due, methodName(o.method),
+            o.id.let { bn(it) }, fmtDate(o.date), o.items.sumOf { it.qty }.roundToInt(), o.total, o.paid, o.due, methodName(o.method),
             o.items.map { i ->
                 val p = vm.product(i.productId)
                 DetailLine(p?.emoji ?: "📦", p?.name ?: "পণ্য", p?.size ?: "", i.qty, Math.round(i.price).toInt())
@@ -179,7 +180,7 @@ fun CustomerDetailScreen(vm: AppViewModel, customerId: Int, onBack: () -> Unit, 
                                 Text("কোন মাধ্যমে টাকা দিয়েছে", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                 Spacer(Modifier.height(10.dp))
                                 val rows = byMethod.entries.toMutableList().map { it.key to it.value } +
-                                    (if (payments.isNotEmpty()) listOf("বাকি আদায়" to payments.sumOf { it.amount }) else emptyList())
+                                        (if (payments.isNotEmpty()) listOf("বাকি আদায়" to payments.sumOf { it.amount }) else emptyList())
                                 rows.forEach { (m, amt) -> MethodRow("🟢 $m", amt, breakdownTotal, Sk.ink900) }
                                 val dueAll = allOrders.sumOf { it.due }
                                 if (dueAll > 0) MethodRow("🟠 এখনো বাকি", dueAll, breakdownTotal, Sk.due600)
@@ -320,7 +321,7 @@ private fun OrderCard(o: DetailOrder, expanded: Boolean, onToggle: () -> Unit) {
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
                             Text(l.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            Text("${l.size} · ${bn(l.qty)} × ${taka(l.price)}", fontSize = 11.sp, color = Sk.ink500)
+                            Text("${l.size} · ${bnQty(l.qty)} × ${taka(l.price)}", fontSize = 11.sp, color = Sk.ink500)
                         }
                         Text(taka(l.qty * l.price), fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }

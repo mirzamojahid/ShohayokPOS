@@ -4,11 +4,12 @@ import com.shohayok.pos.data.Customer
 import com.shohayok.pos.data.MISC_ID
 import com.shohayok.pos.data.Product
 import com.shohayok.pos.util.bn
+import com.shohayok.pos.util.bnQty
 import com.shohayok.pos.util.toAsciiDigits
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-data class VoiceHit(val product: Product, val qty: Int, val remove: Boolean)
+data class VoiceHit(val product: Product, val qty: Double, val remove: Boolean)
 
 /** সাধারণ পণ্য + পরিমাণ + ডিলিট পার্সার */
 object VoiceParser {
@@ -44,7 +45,7 @@ object VoiceParser {
             val product = bestProduct(clause, products) ?: continue
             val qty = clause.firstNotNullOfOrNull { quantityOf(it) } ?: 1
             val remove = clause.any { tok -> deleteWords.any { tok.contains(it) } }
-            hits.add(VoiceHit(product, qty.coerceAtLeast(1), remove))
+            hits.add(VoiceHit(product, qty.coerceAtLeast(1).toDouble(), remove))
         }
         return hits
     }
@@ -76,6 +77,13 @@ object VoiceParser {
     }
 }
 
+/**
+ * Offline Meaning Engine
+ * - DB-তে থাকা যেকোনো নতুন/পুরনো পণ্যের ওপর কাজ করে
+ * - Unit + Qty conversion, কার্ট অ্যাকশন, কাস্টমার, রেট, বাকি, নতুন পণ্য suggestion
+ * - বিশেষ কমান্ড (আনডু / হোল্ড / খালি / কার্ট আনো / কার্টের তথ্য) প্রতি ক্লজে আলাদা করে চেক হয়
+ *   → কন্টিনিউয়াস মোডে "সয়াবিন তেল দুই কেজি, কার্ট হোল্ড করো" একসাথে বললেও দুটোই কাজ করবে
+ */
 class PosMeaningEngine(
     private val aliasProvider: () -> Map<String, String> = { emptyMap() }
 ) {
@@ -148,27 +156,22 @@ class PosMeaningEngine(
             .trim()
 
         val normalized = applyAliases(baseNorm, aliasProvider())
-
-        // ০. বিশেষ কমান্ড
-        if (isUndoCommand(normalized)) return listOf(ParsedPosAction.UndoLastAction)
-        if (isCartSummaryCommand(normalized)) return listOf(ParsedPosAction.SpeakCartSummary)
-        if (holdTriggers.any { normalized.contains(it) }) return listOf(ParsedPosAction.HoldCurrentCart)
-        if (clearTriggers.any { normalized.contains(it) }) return listOf(ParsedPosAction.ClearCart)
-        if (restoreTriggers.any { normalized.contains(it) }) {
-            val q = extractCustomerQuery(normalized)
-            return listOf(ParsedPosAction.RestoreHeldByCustomer(q))
-        }
-
         val tokens = normalized.split(" ").filter { it.isNotBlank() }
 
-        val clauses = mutableListOf<MutableList<String>>(mutableListOf())
+        // ---- ক্লজে ভাগ করা (comma, আর, এবং, ও, and...) ----
+        val clauses = mutableListOf<MutableList<String>>()
+        var current = mutableListOf<String>()
         for (t in tokens) {
             if (t in separators) {
-                if (clauses.last().isNotEmpty()) clauses.add(mutableListOf())
+                if (current.isNotEmpty()) {
+                    clauses.add(current)
+                    current = mutableListOf()
+                }
             } else {
-                clauses.last().add(t)
+                current.add(t)
             }
         }
+        if (current.isNotEmpty()) clauses.add(current)
 
         val actions = mutableListOf<ParsedPosAction>()
         var activeProduct = lastProduct
@@ -176,6 +179,31 @@ class PosMeaningEngine(
         for (clause in clauses) {
             if (clause.isEmpty()) continue
             val clauseStr = clause.joinToString(" ")
+
+            // ===== ০. বিশেষ কমান্ড: প্রতি ক্লজে আলাদা চেক =====
+            if (isUndoCommand(clauseStr)) {
+                actions.add(ParsedPosAction.UndoLastAction)
+                continue
+            }
+            if (isCartSummaryCommand(clauseStr)) {
+                actions.add(ParsedPosAction.SpeakCartSummary)
+                continue
+            }
+            if (holdTriggers.any { clauseStr.contains(it) }) {
+                actions.add(ParsedPosAction.HoldCurrentCart)
+                continue
+            }
+            if (clearTriggers.any { clauseStr.contains(it) }) {
+                actions.add(ParsedPosAction.ClearCart)
+                continue
+            }
+            if (restoreTriggers.any { clauseStr.contains(it) }) {
+                val q = extractCustomerQuery(clauseStr)
+                actions.add(ParsedPosAction.RestoreHeldByCustomer(q))
+                continue
+            }
+
+            // ===== সাধারণ ক্লজ প্রসেসিং =====
             val numberVal = extractNumber(clause)
             val unit = clause.firstNotNullOfOrNull { unitMap[it] }
 
@@ -315,11 +343,11 @@ class PosMeaningEngine(
         val u = spokenUnit?.lowercase()
 
         if (u == null) {
-            val count = spokenQty.roundToInt().coerceAtLeast(1)
+            val count = if (spokenQty > 0.0) spokenQty else 1.0
             return UnitQtyResult(
                 rawQty = spokenQty, spokenUnit = baseUnit,
                 cartQty = count, calculatedPrice = product.price,
-                displayLabel = product.size.ifBlank { "${bn(count)} ${unitToBn(baseUnit)}" }
+                displayLabel = product.size.ifBlank { "${bnQty(count)} ${unitToBn(baseUnit)}" }
             )
         }
 
@@ -344,19 +372,19 @@ class PosMeaningEngine(
             if (nearInt >= 1 && abs(ratio - nearInt) < 0.01) {
                 return UnitQtyResult(
                     rawQty = spokenQty, spokenUnit = u,
-                    cartQty = nearInt, calculatedPrice = product.price,
+                    cartQty = nearInt.toDouble(), calculatedPrice = product.price,
                     displayLabel = product.size.ifBlank { unitToBn(baseUnit) }
                 )
             }
             val scaledPrice = ((product.price * ratio * 100.0).roundToInt() / 100.0)
             return UnitQtyResult(
                 rawQty = spokenQty, spokenUnit = u,
-                cartQty = 1, calculatedPrice = scaledPrice.coerceAtLeast(1.0),
+                cartQty = 1.0, calculatedPrice = scaledPrice.coerceAtLeast(1.0),
                 displayLabel = label
             )
         }
 
-        val fallbackCount = spokenQty.roundToInt().coerceAtLeast(1)
+        val fallbackCount = if (spokenQty > 0.0) spokenQty else 1.0
         return UnitQtyResult(
             rawQty = spokenQty, spokenUnit = u,
             cartQty = fallbackCount, calculatedPrice = product.price,

@@ -9,10 +9,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/**
- * একক মোড: ৩ সেকেন্ড চুপ থাকলে অটো-ফ্লাশ হয়ে পাঠায়।
- * কন্টিনিউয়াস মোড: একটানা কথা জমা হয়; শুধু "বন্ধ/stop()" চাপলে একবারে পুরোটা পাঠায়।
- */
 class VoiceController(
     context: Context,
     private val scope: CoroutineScope,
@@ -31,59 +27,127 @@ class VoiceController(
     private var partial = ""
     private var listenJob: Job? = null
     private var silenceJob: Job? = null
+    private var stabilityJob: Job? = null
+
+    private var lastPartialText = ""
+    private var lastFinalizedText = ""
+    private var lastFinalizedTime = 0L
 
     fun start(cont: Boolean) {
         listenJob?.cancel()
         silenceJob?.cancel()
+        stabilityJob?.cancel()
         accumulated = ""
         partial = ""
         heard = ""
+        lastPartialText = ""
+        lastFinalizedText = ""
+        lastFinalizedTime = 0L
         isListening = true
         continuous = cont
-        status = if (cont) "কন্টিনিউয়াস মোড — বলতে থাকুন, শেষে বন্ধ চাপুন"
-        else "শুনছি..."
+        status = if (cont) "শুনছি… थামলেই কার্টে যাবে" else "শুনছি…"
 
         listenJob = scope.launch {
             try {
                 recognizer.recognize().collect { r ->
                     when (r) {
-                        is VoiceResult.Ready -> if (heard.isEmpty()) status = "শুনছি..."
+                        is VoiceResult.Ready -> if (heard.isEmpty()) status = "শুনছি…"
+
                         is VoiceResult.Partial -> {
-                            partial = r.text.trim()
-                            heard = mergeText(accumulated, partial)
-                            if (partial.isNotBlank()) armSilenceTimer()
+                            val p = r.text.trim()
+                            partial = p
+                            heard = mergeText(accumulated, p)
+                            if (p.isNotBlank()) {
+                                if (continuous) {
+                                    if (p != lastPartialText) {
+                                        lastPartialText = p
+                                        armStability(p)
+                                    }
+                                } else {
+                                    armSilenceTimer()
+                                }
+                            }
                         }
+
                         is VoiceResult.Result -> {
-                            if (r.text.isNotBlank()) {
-                                accumulated = mergeText(accumulated, r.text.trim())
+                            stabilityJob?.cancel()
+                            val seg = r.text.trim()
+                            if (seg.isNotBlank()) {
+                                if (continuous) {
+                                    finalizeText(seg)
+                                } else {
+                                    accumulated = mergeText(accumulated, seg)
+                                }
                             }
                             partial = ""
+                            lastPartialText = ""
                             heard = accumulated
-                            if (accumulated.isNotBlank()) armSilenceTimer()
+                            if (!continuous && accumulated.isNotBlank()) armSilenceTimer()
                         }
+
                         is VoiceResult.Error -> {
                             status = r.message
                             if (r.isFatal) stopWithoutSend()
                         }
                     }
                 }
-            } catch (_: Exception) {
-                // flow cancel হলে কিছু করার দরকার নেই
+            } catch (_: Exception) {}
+        }
+    }
+
+    /** Continuous-এ Partial ১.৫ সেকেন্ড অপরিবর্তিত থাকলে একে final ধরে পাঠিয়ে দিই */
+    private fun armStability(text: String) {
+        stabilityJob?.cancel()
+        stabilityJob = scope.launch {
+            delay(1500L)
+            if (isListening && continuous && partial == text) {
+                finalizeText(text)
+                partial = ""
+                lastPartialText = ""
+                heard = accumulated
             }
         }
     }
 
-    /** বন্ধ করে বলা কথা পাঠায় (কন্টিনিউয়াস মোডে এটিই একমাত্র ফ্লাশ-ট্রিগার) */
+    /** একই সেগমেন্ট ৩ সেকেন্ডের ভেতরে আবার এলে ignore (dedupe) */
+    private fun finalizeText(text: String) {
+        val t = text.trim()
+        if (t.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (t == lastFinalizedText && now - lastFinalizedTime < 3000L) return
+        lastFinalizedText = t
+        lastFinalizedTime = now
+        onFinal(t)
+        accumulated = mergeText(accumulated, t)
+    }
+
     fun stop() {
+        val wasContinuous = continuous
         listenJob?.cancel()
         silenceJob?.cancel()
+        stabilityJob?.cancel()
         isListening = false
         continuous = false
-        flush()
+
+        if (wasContinuous) {
+            // Continuous: Result-গুলো আগেই পাঠানো হয়েছে; শুধু অবশিষ্ট partial পাঠাই
+            val remaining = partial.trim()
+            partial = ""
+            accumulated = ""
+            heard = ""
+            if (remaining.isNotBlank()) finalizeText(remaining)
+        } else {
+            // Single: একবারে সব পাঠাই
+            val remaining = partial.trim()
+            partial = ""
+            val text = mergeText(accumulated, remaining)
+            accumulated = ""
+            heard = ""
+            if (text.isNotBlank()) onFinal(text)
+        }
         recognizer.release()
     }
 
-    /** পাঠানো ছাড়া বন্ধ */
     fun release() {
         stopWithoutSend()
     }
@@ -91,40 +155,31 @@ class VoiceController(
     private fun stopWithoutSend() {
         listenJob?.cancel()
         silenceJob?.cancel()
+        stabilityJob?.cancel()
         isListening = false
         continuous = false
         accumulated = ""
         partial = ""
         heard = ""
+        lastPartialText = ""
         recognizer.release()
     }
 
-    /**
-     * শুধু single মোডে ৩ সেকেন্ড নীরবতা ট্রিগার।
-     * কন্টিনিউয়াস মোডে no-op — অটো-ফ্লাশ হবে না; "বন্ধ" চাপলে flush হয়।
-     */
     private fun armSilenceTimer() {
         if (continuous) return
         silenceJob?.cancel()
         silenceJob = scope.launch {
-            delay(3000L)
-            if (isListening) flush()
+            delay(2500L)
+            if (isListening && !continuous) {
+                val text = mergeText(accumulated, partial).trim()
+                accumulated = ""
+                partial = ""
+                heard = ""
+                if (text.isNotBlank()) onFinal(text)
+            }
         }
     }
 
-    private fun flush() {
-        val text = mergeText(accumulated, partial).trim()
-        accumulated = ""
-        partial = ""
-        heard = ""
-        if (text.isNotBlank()) onFinal(text)
-    }
-
-    /**
-     * সেগমেন্ট জোড়া লাগায়।
-     * - ওভারল্যাপ থাকলে ডুপ্লিকেট এড়ায়
-     * - না থাকলে ", " (কমা-স্পেস) দিয়ে জুড়ে দেয় — যাতে পার্সার আলাদা ক্লজ ধরে
-     */
     private fun mergeText(a: String, b: String): String {
         val left = a.trim()
         val right = b.trim()

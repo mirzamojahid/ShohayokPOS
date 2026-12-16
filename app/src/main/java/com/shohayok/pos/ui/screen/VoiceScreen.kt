@@ -30,6 +30,7 @@ import com.shohayok.pos.ui.form.SkField
 import com.shohayok.pos.ui.form.SkFormDialog
 import com.shohayok.pos.ui.theme.Sk
 import com.shohayok.pos.util.bn
+import com.shohayok.pos.util.bnQty
 import com.shohayok.pos.util.taka
 import com.shohayok.pos.viewmodel.AppViewModel
 import com.shohayok.pos.voice.ParsedPosAction
@@ -70,8 +71,8 @@ fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
         is ParsedPosAction.SelectCustomer -> "কাস্টমার: ${a.customer.name}"
         is ParsedPosAction.SearchProducts -> "পণ্য খোঁজা: “${a.query}” (${bn(a.matches.size)}টি)"
         is ParsedPosAction.AddCartItem -> "${a.product.name} (${a.unitLabel}) যোগ"
-        is ParsedPosAction.SetCartQty -> "${a.product.name} পরিমাণ ${bn(a.qty)} (${a.unitLabel})"
-        is ParsedPosAction.DeltaCartQty -> "${a.product.name} ${if (a.deltaQty >= 0) "+" else ""}${bn(a.deltaQty)} (${a.unitLabel})"
+        is ParsedPosAction.SetCartQty -> "${a.product.name} পরিমাণ ${bnQty(a.qty)} (${a.unitLabel})"
+        is ParsedPosAction.DeltaCartQty -> "${a.product.name} ${if (a.deltaQty >= 0) "+" else ""}${bnQty(a.deltaQty)} (${a.unitLabel})"
         is ParsedPosAction.RemoveCartItem -> "${a.product.name} (কার্ট থেকে বাদ)"
         is ParsedPosAction.SetProductRate -> "${a.product?.name ?: a.rawProduct} নতুন রেট ${taka(a.rate)}"
         is ParsedPosAction.SuggestNewProduct -> "নতুন পণ্য DB-তে যোগ: “${a.rawProductName}”"
@@ -87,9 +88,9 @@ fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
     fun actionSubtitle(a: ParsedPosAction): String = when (a) {
         is ParsedPosAction.SelectCustomer -> "${a.customer.village.ifBlank { "কাস্টমার" }} · বাকি ${taka(a.customer.due)}"
         is ParsedPosAction.SearchProducts -> a.matches.take(3).joinToString(", ") { it.name }.ifBlank { "কোনো পণ্য মেলেনি" }
-        is ParsedPosAction.AddCartItem -> "${bn(a.qty)} × ${taka(a.unitPrice)} = ${taka(a.qty * a.unitPrice)}"
-        is ParsedPosAction.SetCartQty -> "সেট: ${bn(a.qty)} × ${taka(a.unitPrice)}"
-        is ParsedPosAction.DeltaCartQty -> "পরিবর্তন: ${bn(a.deltaQty)} × ${taka(a.unitPrice)}"
+        is ParsedPosAction.AddCartItem -> "${bnQty(a.qty)} × ${taka(a.unitPrice)} = ${taka(a.qty * a.unitPrice)}"
+        is ParsedPosAction.SetCartQty -> "সেট: ${bnQty(a.qty)} × ${taka(a.unitPrice)}"
+        is ParsedPosAction.DeltaCartQty -> "পরিবর্তন: ${bnQty(a.deltaQty)} × ${taka(a.unitPrice)}"
         is ParsedPosAction.RemoveCartItem -> "কার্ট থেকে সরানো হবে · ১০ সেকেন্ড আনডু"
         is ParsedPosAction.SetProductRate -> if (a.product != null) "আগের দাম ${taka(a.product.price)}" else "নতুন পণ্য হিসেবে যোগ করা যাবে"
         is ParsedPosAction.SuggestNewProduct -> "DB-তে নেই — চাপলে নতুন পণ্য ফর্ম খুলবে"
@@ -145,19 +146,19 @@ fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
             is ParsedPosAction.AddCartItem -> {
                 lastActiveProduct = a.product
                 vm.addToCart(a.product.id, a.qty, a.unitPrice, a.unitLabel)
-                vm.announce("${a.product.name} ${a.unitLabel} ${bn(a.qty)} যোগ হয়েছে")
+                vm.announce("${a.product.name} ${a.unitLabel} ${bnQty(a.qty)} যোগ হয়েছে")
             }
             is ParsedPosAction.SetCartQty -> {
                 lastActiveProduct = a.product
                 vm.setProductCartQty(a.product.id, a.qty, a.unitPrice, a.unitLabel)
-                vm.announce("${a.product.name}-এর পরিমাণ ${bn(a.qty)} করা হয়েছে")
+                vm.announce("${a.product.name}-এর পরিমাণ ${bnQty(a.qty)} করা হয়েছে")
             }
             is ParsedPosAction.DeltaCartQty -> {
                 lastActiveProduct = a.product
                 val currentQty = vm.cart.filter { it.productId == a.product.id }.sumOf { it.qty }
-                val targetQty = (currentQty + a.deltaQty).coerceAtLeast(0)
+                val targetQty = (currentQty + a.deltaQty).coerceAtLeast(0.0)
                 vm.setProductCartQty(a.product.id, targetQty, a.unitPrice, a.unitLabel)
-                vm.announce("${a.product.name} এখন ${bn(targetQty)}টি")
+                vm.announce("${a.product.name} এখন ${bnQty(targetQty)}টি")
             }
             is ParsedPosAction.RemoveCartItem -> {
                 if (vm.removeProductFromCart(a.product.id)) {
@@ -405,7 +406,7 @@ fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
                                         Text("${p.emoji} ${p.name} (${p.size}) · ${taka(p.price)}", Modifier.weight(1f), fontSize = 13.sp)
                                         Button(
                                             onClick = {
-                                                vm.addToCart(p.id, 1, p.price)
+                                                vm.addToCart(p.id, 1.0, p.price)
                                                 vm.announce("${p.name} কার্টে যোগ হয়েছে")
                                             },
                                             shape = RoundedCornerShape(8.dp),
@@ -509,7 +510,7 @@ fun VoiceScreen(vm: AppViewModel, onBack: () -> Unit) {
             onDismiss = { newProductDraft = null },
             onSaved = { saved ->
                 lastActiveProduct = saved
-                vm.addToCart(saved.id, 1, saved.price, saved.size)
+                vm.addToCart(saved.id, 1.0, saved.price, saved.size)
             }
         )
     }

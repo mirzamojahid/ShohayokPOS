@@ -21,6 +21,7 @@ import com.shohayok.pos.data.Product
 import com.shohayok.pos.ui.components.*
 import com.shohayok.pos.ui.theme.Sk
 import com.shohayok.pos.util.bn
+import com.shohayok.pos.util.bnQty
 import com.shohayok.pos.util.taka
 import com.shohayok.pos.viewmodel.AppViewModel
 
@@ -202,7 +203,7 @@ fun CartLineRow(
             )
         }
 
-        QtyStepper(
+        CartQtyStepper(
             item.qty,
             { vm.setQtyAt(index, item.qty - 1) },
             { vm.setQtyAt(index, item.qty + 1) }
@@ -217,6 +218,36 @@ fun CartLineRow(
                 textAlign = androidx.compose.ui.text.style.TextAlign.End
             )
         }
+    }
+}
+
+/** দশমিক পরিমাণের জন্য − পরিমাণ + */
+@Composable
+private fun CartQtyStepper(qty: Double, onMinus: () -> Unit, onPlus: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        StepButton("−", onMinus)
+        Text(
+            bnQty(qty),
+            modifier = Modifier.widthIn(min = 30.dp).padding(horizontal = 4.dp),
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
+        StepButton("+", onPlus)
+    }
+}
+
+@Composable
+private fun StepButton(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(30.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Sk.ink100)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Sk.ink800)
     }
 }
 
@@ -412,7 +443,7 @@ fun CartSummaryPanel(
                     if (price > 0) {
                         vm.addToCart(
                             com.shohayok.pos.data.MISC_ID,
-                            1,
+                            1.0,
                             price
                         )
                         keypad = ""
